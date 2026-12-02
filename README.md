@@ -71,7 +71,7 @@ u(x, t) = \frac{1}{\sqrt{4\pi\alpha t}} \int_{-\infty}^{\infty} e^{-\frac{(x-y)^
 $$
 ```
 
-> **Status:** 0.7.0. Everything planned for v1 is in — the preview window, math in the
+> **Status:** 0.7.1. Everything planned for v1 is in — the preview window, math in the
 > editor, PDF export and printing — plus links between your notes with back and forward
 > buttons in the preview, scroll sync both ways, a text size of Omalorem's own, a wide
 > column for when the two windows share a screen, a Save name taken cleanly from the

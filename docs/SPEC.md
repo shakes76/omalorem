@@ -1,6 +1,6 @@
 # Omalorem — Specification
 
-Status: v2.1 · 2026-12-02 · M13 (spell check in the editor, §4.10) released as 0.7.0; M12's caret-and-focus fix (§4.9) built
+Status: v2.2 · 2026-12-02 · M12's caret-and-focus fix (§4.9) released as 0.7.1
 Upstream: [omacom-io/omawrite](https://github.com/omacom-io/omawrite) (MIT), forked at `8f98892` (Omawrite 0.5.0)
 
 ## 1. Purpose
@@ -881,7 +881,8 @@ Backend history: visit / back / forward  ◀── Backend::open succeeds (fileU
 M0 to M6 are done, except M3, which moved to §11, and released as `omalorem-v0.2.0`.
 M7 followed as `omalorem-v0.3.0`, M8 and M9 as `omalorem-v0.4.0`, and M10 as
 `omalorem-v0.5.0`, and M11, the suggested-name fix and M12 as `omalorem-v0.6.0`.
-M13 followed as `omalorem-v0.7.0`.
+M13 followed as `omalorem-v0.7.0`, and M12's caret-and-focus fix as
+`omalorem-v0.7.1`.
 
 | # | Deliverable | Acceptance |
 |---|---|---|
