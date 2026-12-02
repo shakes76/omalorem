@@ -1,6 +1,6 @@
 # Omalorem — Specification
 
-Status: v2.0 · 2026-11-13 · M13 (spell check in the editor, §4.10) released as 0.7.0
+Status: v2.1 · 2026-12-02 · M13 (spell check in the editor, §4.10) released as 0.7.0; M12's caret-and-focus fix (§4.9) built
 Upstream: [omacom-io/omawrite](https://github.com/omacom-io/omawrite) (MIT), forked at `8f98892` (Omawrite 0.5.0)
 
 ## 1. Purpose
@@ -414,6 +414,10 @@ rearranges the ones already open.
   blank document is not itself a place to come back to.
 - **The preview is kept**, and empties with the editor. No second process, so no second
   preview window.
+- **The window is left ready to type**, with the caret at the first character and the
+  editor focused. The unsaved-changes dialog takes focus on its way through and Qt does
+  not give it back when it closes, so the emptied window would otherwise show the
+  `# Start writing` placeholder and no caret at all until the first keystroke.
 - Nothing else in the window changes: the theme, the text size, the wide column and the
   window geometry are the window's, not the document's.
 
@@ -865,6 +869,8 @@ Backend history: visit / back / forward  ◀── Backend::open succeeds (fileU
     turning it off restores Omawrite's layout exactly (M10).
   - `Ctrl+Shift+N` on a modified document: the dialog's Save, Discard and Cancel each
     behave as they do for `Ctrl+O`, and the preview empties with the editor (M12).
+  - that the emptied window has a caret at the first character and takes typing at once,
+    by both routes: straight through, and through the unsaved-changes dialog (M12).
   - spell check against a real system dictionary, which the test suite does not use:
     that `hunspell-en_au` is found and sensible for Australian prose, that the underline
     reads clearly in both themes, and that the message naming the package appears when
@@ -892,7 +898,7 @@ M13 followed as `omalorem-v0.7.0`.
 | M7 | Document links and history *(done)* | Clicking a link to a Markdown file in the document's folder opens it, with the unsaved-changes dialog when needed; followable links carry a dotted underline; `notes.md#heading` scrolls there; `Alt+Left` / `Alt+Right` and the mouse's side buttons walk the last 20 documents, restoring the caret; links outside the folder, missing files and unsaved documents are refused with a status message. Tests at each layer (§4.5, §5.7) |
 | M11 | Back and forward in the preview | Two icons at the bottom left of the preview window, on a plate in the page colour, shown only while there is history and each greyed when its direction is empty. They walk the same list as `Alt+Left` with the same caret restoring. Tests at the window |
 | M10 | The wide column *(done)* | `Ctrl+Shift+W` drops the gutter to 24 px a side and loosens the measure from 65 to 80 characters, in both windows, saved as `view/wideColumn` and off by default. Upstream's own binding is restored when it is switched off. Works in `no_preview` builds. Tests for the width in every band and mode, for the owner's own case, for the page's measure, and for the setting |
-| M12 | A new document here *(done)* | `Ctrl+Shift+N` empties the current window: the text, the file name, the modified flag, the undo history, the recovery file and the visit history, with the unsaved-changes dialog asked first through upstream's own pending-action path. Works in `no_preview` builds. Tests for what is cleared, for the dialog's three answers, and for the preview emptying |
+| M12 | A new document here *(done)* | `Ctrl+Shift+N` empties the current window: the text, the file name, the modified flag, the undo history, the recovery file and the visit history, with the unsaved-changes dialog asked first through upstream's own pending-action path. The window is left focused with the caret at the first character. Works in `no_preview` builds. Tests for what is cleared, for the dialog's three answers, for the preview emptying, and for the caret and focus by both routes |
 | M13 | Spell check *(done)* | Unknown words get a red wavy underline in the editor, skipping code, math and URLs; right-click offers suggestions, Add to dictionary and Ignore in this document; `Ctrl+Shift+C` toggles it, saved as `editor/spellCheck` and on by default. Hunspell with the system's own dictionaries, loaded on the first word checked; a clear status message when none is installed. Works in `no_preview` builds |
 
 ## 9. Decisions log
@@ -905,6 +911,7 @@ M13 followed as `omalorem-v0.7.0`.
 | 2026-11-13 | M13: the editor gets its first context menu, but only on an unknown word. Principle 5 rations chrome that is visible when unwanted; a menu that opens nowhere else is not that. Corrections have no sensible keyboard-only form. |
 | 2026-11-05 | M12: `Ctrl+Shift+N` empties the current window, beside `Ctrl+N`'s new process. One window per note stops scaling after a few, and on a tiling desktop every new window rearranges the ones already open. |
 | 2026-11-05 | M12: the unsaved-changes dialog is reached by adding a `newDocument` case to Main.qml's own `completePendingAction()` — three added lines, no line changed. The alternative, a second set of `Connections` on the dialog and the save dialog driven by a fork-owned flag, would duplicate upstream's Save, Discard, Cancel and save-dialog-dismissed handling and could drift from it. Reusing the one function is what principle 1 is for. |
+| 2026-12-02 | M12 fix: emptying the window restores focus to the editor. `Backend::newDocument()` already left the caret at 0, the view at the top and the document empty — proved by a test that reads `cursorPosition`, `cursorRectangle` and the flickable's `contentY`, and by grabbing the rendered frame. What was missing was focus: the unsaved-changes dialog takes it and Qt does not return it, so the window drew the placeholder and no caret until a key was pressed. The restore goes in a fork-owned `newDocumentHere.start()` that both routes call, rather than in `Backend`, because focus is the window's business and not the document's. Upstream's `Ctrl+O` through the same dialog has the same hole and is left as it is. |
 | 2026-11-05 | M12: a new document clears the visit history (§4.7). The blank document is not itself a place to come back to, so leaving the history would make the first Back skip the document just left. |
 | 2026-09-21 | The preview defaults to its own top-level window, so Hyprland tiles it on Omarchy. Docked split is optional. *(Superseded below: there is no docked split in v1.)* |
 | 2026-09-21 | The preview font matches the editor (iA Writer Mono S). It can be switched to the proportional iA Writer Quattro S. |

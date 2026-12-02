@@ -75,7 +75,7 @@ ApplicationWindow {
         }
         // Omalorem: a new document here (docs/SPEC.md §4.9).
         if (action === "newDocument")
-            backend.newDocument();
+            newDocumentHere.start();
     }
 
     FontMetrics {
@@ -1193,9 +1193,20 @@ ApplicationWindow {
         id: newDocumentHere
         objectName: "newDocumentHere"
 
+        // Empties the window and leaves it ready to type in. The caret, the
+        // scroll and the undo stack all come right from Backend::newDocument;
+        // the focus does not. The unsaved-changes dialog takes focus on its
+        // way through and Qt does not hand it back when it closes, so without
+        // this the window shows the "# Start writing" placeholder and no
+        // caret at all until the first keystroke puts focus back.
+        function start() {
+            backend.newDocument();
+            editor.forceActiveFocus();
+        }
+
         function request() {
             if (!backend.modified) {
-                backend.newDocument();
+                newDocumentHere.start();
                 return;
             }
             win.pendingAction = "newDocument";

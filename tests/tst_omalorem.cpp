@@ -6,6 +6,8 @@
 #include <QQmlEngine>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QQuickItem>
+#include <QStyleHints>
 #include <QJSEngine>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -1625,6 +1627,123 @@ private slots:
             QVERIFY(file.open(QIODevice::ReadOnly));
             QCOMPARE(file.readAll(), QByteArray("# notes\nedited twice"));
         }
+    }
+
+    void startsTheNewDocumentAtTheFirstCharacter() {
+        const QString mainQmlPath = QFINDTESTDATA("../src/Main.qml");
+        QVERIFY(!mainQmlPath.isEmpty());
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString path = QDir(root.path()).filePath(QStringLiteral("long.md"));
+        QByteArray body = "# notes\n";
+        for (int i = 0; i < 400; ++i)
+            body += "A paragraph of prose that fills the window.\n\n";
+        {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(body);
+        }
+        const QUrl url = QUrl::fromLocalFile(path);
+
+        Backend backend;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &backend);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQmlPath));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> rootObject(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(rootObject.data());
+        QVERIFY(window);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QObject *editor = window->findChild<QObject *>(QStringLiteral("sourceEditor"));
+        QVERIFY(editor);
+        QObject *flick = nullptr;
+        for (QObject *child : window->findChildren<QObject *>()) {
+            if (QByteArray(child->metaObject()->className()).startsWith("QQuickFlickable")) {
+                flick = child;
+                break;
+            }
+        }
+        QVERIFY(flick);
+        QObject *dialog = nullptr;
+        for (QObject *child : window->findChildren<QObject *>()) {
+            if (QByteArray(child->metaObject()->className())
+                    .startsWith("UnsavedChangesDialog")) {
+                dialog = child;
+                break;
+            }
+        }
+        QVERIFY(dialog);
+
+        // A steady caret, so a grabbed frame says the same thing every run.
+        QGuiApplication::styleHints()->setCursorFlashTime(0);
+        // The caret is a vertical dark run at the first character. The
+        // placeholder reads as several such columns, which is how its
+        // absence is told from a caret's presence.
+        const auto caretColumns = [&](const QImage &shot) {
+            const QPointF origin = qobject_cast<QQuickItem *>(editor)->mapToScene(QPointF(0, 0));
+            const int top = int(origin.y()) + 2;
+            const int bottom = qMin(shot.height() - 1, top + 20);
+            const int background = shot.pixelColor(shot.width() - 3, top).lightness();
+            QList<int> columns;
+            for (int x = qMax(0, int(origin.x()) - 4);
+                 x < qMin(shot.width(), int(origin.x()) + 400); ++x) {
+                int dark = 0;
+                for (int y = top; y <= bottom; ++y) {
+                    if (qAbs(shot.pixelColor(x, y).lightness() - background) > 40)
+                        ++dark;
+                }
+                if (dark >= 12)
+                    columns.append(x);
+            }
+            return columns;
+        };
+        const int caretX =
+            int(qobject_cast<QQuickItem *>(editor)->mapToScene(QPointF(0, 0)).x());
+
+        // An unmodified document goes straight to a new one.
+        backend.open(url);
+        QVERIFY(!backend.modified());
+        editor->setProperty("cursorPosition", 900);
+        flick->setProperty("contentY", 600.0);
+        QTRY_COMPARE(editor->property("cursorPosition").toInt(), 900);
+
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(backend.fileName(), QStringLiteral("Untitled.md"));
+        QCOMPARE(editor->property("text").toString(), QString());
+        // Backend::newDocument puts the caret, the view and the document back
+        // to the start on its own.
+        QCOMPARE(editor->property("cursorPosition").toInt(), 0);
+        QCOMPARE(editor->property("cursorRectangle").toRectF().y(), 0.0);
+        QCOMPARE(flick->property("contentY").toDouble(), 0.0);
+        QVERIFY(editor->property("activeFocus").toBool());
+        // And the window really paints a caret there, not the placeholder.
+        QTRY_VERIFY(window->isVisible());
+        const QImage straightThrough = window->grabWindow();
+        QVERIFY(!straightThrough.isNull());
+        QCOMPARE(caretColumns(straightThrough), QList<int>({caretX}));
+
+        // The same through the unsaved-changes dialog, which takes focus from
+        // the editor on its way and never gives it back by itself. Without
+        // newDocumentHere.start() restoring it, the caret is missing here and
+        // the placeholder is drawn instead.
+        backend.open(url);
+        editor->setProperty("cursorPosition", 900);
+        flick->setProperty("contentY", 600.0);
+        editor->setProperty("text", QStringLiteral("# notes\nedited"));
+        QTRY_VERIFY(backend.modified());
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(!editor->property("activeFocus").toBool());
+        QVERIFY(QMetaObject::invokeMethod(dialog, "discardRequested"));
+        QTRY_COMPARE(editor->property("text").toString(), QString());
+
+        QCOMPARE(editor->property("cursorPosition").toInt(), 0);
+        QCOMPARE(editor->property("cursorRectangle").toRectF().y(), 0.0);
+        QCOMPARE(flick->property("contentY").toDouble(), 0.0);
+        QVERIFY(editor->property("activeFocus").toBool());
+        const QImage throughTheDialog = window->grabWindow();
+        QCOMPARE(caretColumns(throughTheDialog), QList<int>({caretX}));
     }
 
     void keepsDocumentHistory() {

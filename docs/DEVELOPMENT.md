@@ -1,6 +1,6 @@
 # Omalorem — Development status
 
-Last updated: 2026-11-13 · Branch: `main`, pushed to `origin` (github.com/shakes76/omalorem). Upstream Omawrite is the `upstream` remote. Releases: `omalorem-v0.7.0` (current), then `omalorem-v0.6.0`, `omalorem-v0.5.0`, `omalorem-v0.4.0`, `omalorem-v0.3.0`, `omalorem-v0.2.0` and `omaview-v0.1.0` (the last commit under the old name). Release tags carry the name, because upstream's `v…` tags are in this repository
+Last updated: 2026-12-02 · Branch: `main`, pushed to `origin` (github.com/shakes76/omalorem). Upstream Omawrite is the `upstream` remote. Releases: `omalorem-v0.7.0` (current), then `omalorem-v0.6.0`, `omalorem-v0.5.0`, `omalorem-v0.4.0`, `omalorem-v0.3.0`, `omalorem-v0.2.0` and `omaview-v0.1.0` (the last commit under the old name). Release tags carry the name, because upstream's `v…` tags are in this repository
 
 This is the working log for developers and coding agents. It records where the project
 stands, how the code is laid out, the rules every change must follow, and what was done
@@ -36,6 +36,7 @@ the gap should be fixed or raised.
 | Release 0.6.0 | Done | Tag `omalorem-v0.6.0`; `pkgver` 0.6.0 |
 | M13 Spell check | Done | Commit `398bae6`, merged. See §8 and SPEC §4.10 |
 | Release 0.7.0 | Done | Tag `omalorem-v0.7.0`; `pkgver` 0.7.0 |
+| M12 caret and focus fix | Done, unreleased | Reported by the owner. See §8 and SPEC §4.9 |
 
 What works today:
 - The preview opens as its own top-level window with no transient parent, so Hyprland tiles it beside the editor.
@@ -64,7 +65,7 @@ What works today:
 - Spell check underlines unknown words in the editor, skipping code spans, fenced code, math, link URLs, bare URLs, addresses, words with digits and single letters. Right-click an underlined word for suggestions, Add to dictionary or Ignore in this document. `Ctrl+Shift+C` toggles it, saved as `editor/spellCheck`, on by default. Hunspell with the system's dictionaries; the dictionary is read on the first word checked (30–35 ms) and not at all when the feature is off. Works in `no_preview` builds.
 - `no_preview` builds are plain Omawrite with the Omalorem name.
 
-Tests: `bin/test` passes both targets. `tst_omalorem` has 50 passed. `tst_preview` has 40 passed, with no expected failures. `patchesOnlyChangedBlocks` logs the render timing (§5).
+Tests: `bin/test` passes both targets. `tst_omalorem` has 51 passed. `tst_preview` has 40 passed, with no expected failures. `patchesOnlyChangedBlocks` logs the render timing (§5).
 
 ## 2. Rules for every change
 
@@ -219,6 +220,35 @@ Two things are open before Omalorem is published anywhere, and the first is now 
 `# Spherical harmonics.md` is nobody's file name. `src/documentname.h` holds the rules, as a pure function, and the one line added to Omawrite's `suggestedFileName()` calls it. Scope in SPEC §4.8.
 
 Worth knowing if this comes up again: there is **no hook between the name and the dialog**. `suggestedSaveUrl()` builds the URL and `saveDialogRequested` hands it to the `Connections` block in `Main.qml` that sets `saveFileDialog.selectedFile` and opens it. A fork block connected to the same signal cannot change another slot's argument, and setting `selectedFile` after the dialog is open is not reliable with a portal dialog. So the choice was one added call inside the upstream function, or the fork owning a second save dialog and repeating upstream's cancel, save-for-close and pending-action handling. The call is the cheap and safe one.
+
+### Done: the caret after a new document
+
+`Ctrl+Shift+N` emptied the window but left no caret at the first character until a key
+was pressed. Reported by the owner on 2026-12-02; scope in SPEC §4.9.
+
+The window-update logic was not at fault, which took measuring to establish rather than
+assume. A test on the real `Main.qml` offscreen showed `cursorPosition` 0,
+`cursorRectangle` at the origin and the flickable's `contentY` 0 immediately after
+`Backend::newDocument()`, and `QQuickWindow::grabWindow()` showed a caret actually
+painted at the first character. All of that was already right.
+
+What was wrong was **focus**, and only on the route through the unsaved-changes dialog:
+the dialog takes focus from the editor and Qt does not hand it back when it closes. With
+the document empty and the editor unfocused, `Main.qml`'s own placeholder
+(`visible: editor.text.length === 0 && !editor.activeFocus`) draws `# Start writing` and
+there is no caret — which is what the report describes. The grabbed frame told the two
+apart: one dark column at the text origin is a caret, six of them are the placeholder.
+
+The fix is `newDocumentHere.start()`, a fork-owned function that calls
+`backend.newDocument()` and then `editor.forceActiveFocus()`. Both routes call it, so the
+straight-through case and the dialog case behave alike. It stays out of `Backend` because
+focus belongs to the window, not the document.
+
+Worth knowing: **upstream's `Ctrl+O` has the same hole.** Opening a file over a modified
+document goes through the same dialog and never restores focus either, so that window is
+left with no caret until a keystroke. Left alone for now — it is upstream's behaviour, and
+the fork's rule is to add rather than change. The one `forceActiveFocus()` upstream does
+have is for closing the search bar.
 
 ### Done: M13, spell check
 
