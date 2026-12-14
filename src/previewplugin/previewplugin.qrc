@@ -37,6 +37,8 @@
         <file alias="vendor/katex/katex.min.js">../../third_party/katex/katex.min.js</file>
         <file alias="vendor/markdown-it/markdown-it.min.js">../../third_party/markdown-it/markdown-it.min.js</file>
         <file alias="vendor/markdown-it-texmath/texmath.js">../../third_party/markdown-it-texmath/texmath.js</file>
+        <file alias="vendor/mermaid/mermaid.min.js">../../third_party/mermaid/mermaid.min.js</file>
+        <file alias="vendor/viz/viz-global.js">../../third_party/viz/viz-global.js</file>
         <file alias="vendor/qwebchannel/qwebchannel.js">../../third_party/qwebchannel/qwebchannel.js</file>
     </qresource>
 </RCC>

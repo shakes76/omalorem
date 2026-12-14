@@ -4,9 +4,11 @@
 <meta charset="utf-8">
 <!-- Belt and braces with the request interceptor: bundled assets, and
      images from the document's folder through omalorem-doc:. KaTeX positions
-     glyphs with inline styles. -->
+     glyphs with inline styles, and Mermaid styles its diagrams inline. Viz.js (Graphviz) compiles its embedded
+     WebAssembly, which needs 'wasm-unsafe-eval'; it allows no eval of
+     JavaScript. -->
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src qrc:; style-src qrc: 'unsafe-inline'; font-src qrc:; img-src qrc: omalorem-doc:">
+      content="default-src 'none'; script-src qrc: 'wasm-unsafe-eval'; style-src qrc: 'unsafe-inline'; font-src qrc:; img-src qrc: omalorem-doc:">
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
 <link rel="stylesheet" href="preview.css">
 <script src="vendor/qwebchannel/qwebchannel.js"></script>

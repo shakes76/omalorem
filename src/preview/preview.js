@@ -82,6 +82,366 @@
         }
     });
 
+    // Graphviz (spec 4.11): a fence whose language is dot or graphviz is
+    // drawn as SVG by Viz.js, Graphviz compiled to WebAssembly. The script
+    // is 1.3 MB, so it loads the first time a document has a graph, and
+    // until it is ready the fence shows as code. Like KaTeX's, the output is
+    // cached by source for one render.
+    const graphLanguages = ["dot", "graphviz"];
+    const graphs = {
+        viz: null,
+        state: "idle",      // idle, loading, ready or failed
+        pending: false,     // this render showed a graph as code while loading
+        current: new Map(),
+        previous: new Map(),
+    };
+
+    function loadGraphviz() {
+        if (graphs.state !== "idle")
+            return;
+        graphs.state = "loading";
+        const settle = (viz) => {
+            graphs.viz = viz;
+            graphs.state = viz ? "ready" : "failed";
+            if (bridge)
+                render();
+        };
+        const script = document.createElement("script");
+        script.src = "vendor/viz/viz-global.js";
+        script.onload = () => window.Viz.instance().then(settle, () => settle(null));
+        script.onerror = () => settle(null);
+        document.head.append(script);
+    }
+
+    // The source in the accent colour, with the message under it; Mermaid
+    // diagrams use it too.
+    function graphError(source, message) {
+        return '<figure class="diagram-error" title="' + escapeHtml(message) + '">'
+            + "<pre><code>" + escapeHtml(source) + "</code></pre>"
+            + "<figcaption>" + escapeHtml(message) + "</figcaption></figure>";
+    }
+
+    // Graphviz draws in black on white. The background goes (bgcolor is
+    // transparent), and black becomes the text colour, so a graph follows
+    // the theme and prints dark on paper. Its labels are measured as
+    // Courier and shown in the page's mono font, which has the same
+    // advance. Links and anything else that could act are dropped: the
+    // page never navigates.
+    const svgNamespace = "http://www.w3.org/2000/svg";
+    function themedSvg(svgText) {
+        const svg = new DOMParser().parseFromString(svgText, "image/svg+xml").documentElement;
+        if (svg.namespaceURI !== svgNamespace || svg.localName !== "svg")
+            return null;
+        for (const node of [...svg.querySelectorAll("script, foreignObject, image")])
+            node.remove();
+        for (const link of [...svg.querySelectorAll("a")])
+            link.replaceWith(...link.childNodes);
+        for (const element of [svg, ...svg.querySelectorAll("*")]) {
+            for (const attribute of [...element.attributes]) {
+                const name = attribute.name.toLowerCase();
+                const value = attribute.value.trim().toLowerCase();
+                if (name.startsWith("on") || name.endsWith("href"))
+                    element.removeAttribute(attribute.name);
+                else if ((name === "fill" || name === "stroke") && (value === "black" || value === "#000000"))
+                    element.setAttribute(attribute.name, "currentColor");
+                else if (name === "font-family" && value === "courier,monospace")
+                    element.removeAttribute(attribute.name);
+            }
+        }
+        // Sized in em from Graphviz's points, so the graph follows the text
+        // size: at the default 20 px, the same size Graphviz meant.
+        for (const dimension of ["width", "height"]) {
+            const points = parseFloat(svg.getAttribute(dimension));
+            if (points > 0)
+                svg.setAttribute(dimension, (points * 4 / 3 / 20).toFixed(3) + "em");
+        }
+        return new XMLSerializer().serializeToString(svg);
+    }
+
+    function typesetGraph(source) {
+        let result;
+        try {
+            result = graphs.viz.render(source, {
+                format: "svg",
+                graphAttributes: { bgcolor: "transparent", fontname: "Courier" },
+                nodeAttributes: { fontname: "Courier" },
+                edgeAttributes: { fontname: "Courier" },
+            });
+        } catch (error) {
+            return graphError(source, String(error.message || error));
+        }
+        if (result.status !== "success") {
+            const messages = result.errors.filter((error) => error.level === "error")
+                .map((error) => error.message.trim());
+            return graphError(source, messages.join("\n") || "Graphviz could not draw this graph");
+        }
+        const svg = themedSvg(result.output);
+        if (!svg)
+            return graphError(source, "Graphviz could not draw this graph");
+        return '<div class="graphviz">' + svg + "</div>";
+    }
+
+    // Mermaid (spec 4.12): a fence whose language is mermaid is drawn by
+    // Mermaid. It is 5.7 MB, so like Viz.js it loads the first time a
+    // document has a diagram. Unlike Viz.js it draws asynchronously, and it
+    // lays out in the page with the page's fonts: a diagram shows as code
+    // while it is drawn in the background, one at a time, and the page
+    // renders again once every diagram it wants is ready.
+    const diagrams = {
+        state: "idle",      // idle, loading, ready or failed
+        pending: false,     // this render showed a diagram as code
+        drawn: new Map(),   // source -> HTML
+        wanted: new Set(),  // sources this render asked for and lacked
+        used: new Set(),
+        drawing: false,
+        changed: false,
+        serial: 0,
+    };
+
+    // Mermaid works out its colours itself, so it is given stand-ins and
+    // they are swapped for the page's variables afterwards. A diagram then
+    // follows the theme live and prints in the light palette, with no
+    // redraw. The stand-ins are greys no diagram is likely to name: Mermaid
+    // derives further colours from them by turning the hue, and a grey's
+    // hue turns to the same grey, not to a stray pink. Mermaid may write a
+    // colour as hex, rgb() or rgba(); a translucent one keeps its alpha.
+    const diagramColours = [
+        ["#e7e7e7", "var(--fg)"],
+        ["#181818", "var(--bg)"],
+        ["#8f8f8f", "var(--muted)"],
+        ["#2b2b2b", "var(--code-bg)"],
+        ["#212121", "color-mix(in srgb, var(--fg) 4%, transparent)"],
+        ["#5a5a5a", "var(--accent)"],
+    ].map(([hex, variable]) => ({ hex, variable, channel: parseInt(hex.slice(1, 3), 16) }));
+    const [fgStandIn, bgStandIn, mutedStandIn, nodeStandIn, clusterStandIn, accentStandIn] =
+        diagramColours.map((colour) => colour.hex);
+    const diagramColourPattern = new RegExp(diagramColours.map(({ hex, channel }) =>
+        hex + "\\b|rgba?\\(\\s*" + channel + "\\s*,\\s*" + channel + "\\s*,\\s*" + channel
+            + "\\s*(?:,\\s*([\\d.]+%?)\\s*)?\\)").join("|"), "gi");
+    function swapDiagramColours(text) {
+        return text.replace(diagramColourPattern, (match) => {
+            const lower = match.toLowerCase();
+            const channel = lower.startsWith("#") ? parseInt(lower.slice(1, 3), 16)
+                                                  : parseInt(lower.replace(/^rgba?\(\s*/, ""), 10);
+            const colour = diagramColours.find((candidate) => candidate.channel === channel);
+            const alpha = /,[^,]*,[^,]*,\s*([\d.]+)(%?)/.exec(lower);
+            if (!alpha)
+                return colour.variable;
+            const percent = alpha[2] ? parseFloat(alpha[1]) : parseFloat(alpha[1]) * 100;
+            return percent >= 100 ? colour.variable
+                : "color-mix(in srgb, " + colour.variable + " " + percent + "%, transparent)";
+        });
+    }
+
+    function loadMermaid() {
+        if (diagrams.state !== "idle")
+            return;
+        diagrams.state = "loading";
+        const settle = (ok) => {
+            diagrams.state = ok ? "ready" : "failed";
+            if (ok)
+                drawDiagrams();
+            else if (bridge)
+                render();
+        };
+        const script = document.createElement("script");
+        script.src = "vendor/mermaid/mermaid.min.js";
+        script.onload = () => {
+            try {
+                window.mermaid.initialize({
+                    startOnLoad: false,
+                    // Labels are text, and click handlers and links are off.
+                    securityLevel: "strict",
+                    suppressErrorRendering: true,
+                    theme: "base",
+                    // Mermaid wraps labels at 200 px, which is about 20
+                    // characters of a mono font at 16 px: labels with line
+                    // breaks of their own came out five lines tall. 400 px
+                    // lets those breaks decide.
+                    flowchart: { wrappingWidth: 400 },
+                    fontFamily: '"iA Writer Mono S", monospace',
+                    themeVariables: {
+                        fontFamily: '"iA Writer Mono S", monospace',
+                        fontSize: "16px",
+                        background: bgStandIn,
+                        primaryColor: nodeStandIn,
+                        secondaryColor: nodeStandIn,
+                        tertiaryColor: clusterStandIn,
+                        mainBkg: nodeStandIn,
+                        clusterBkg: clusterStandIn,
+                        primaryTextColor: fgStandIn,
+                        secondaryTextColor: fgStandIn,
+                        tertiaryTextColor: fgStandIn,
+                        textColor: fgStandIn,
+                        nodeTextColor: fgStandIn,
+                        titleColor: fgStandIn,
+                        lineColor: fgStandIn,
+                        primaryBorderColor: mutedStandIn,
+                        secondaryBorderColor: mutedStandIn,
+                        tertiaryBorderColor: mutedStandIn,
+                        nodeBorder: mutedStandIn,
+                        clusterBorder: mutedStandIn,
+                        edgeLabelBackground: bgStandIn,
+                        noteBkgColor: clusterStandIn,
+                        noteTextColor: fgStandIn,
+                        noteBorderColor: accentStandIn,
+                    },
+                });
+                settle(true);
+            } catch (error) {
+                settle(false);
+            }
+        };
+        script.onerror = () => settle(false);
+        document.head.append(script);
+    }
+
+    // Mermaid's SVG is HTML (labels are <foreignObject>s holding HTML, with
+    // unclosed <br>s), so it is parsed as HTML. What strict mode already
+    // keeps out is checked again: no links, scripts or handlers.
+    function themedDiagram(svgText) {
+        const template = document.createElement("template");
+        template.innerHTML = svgText;
+        const svg = template.content.querySelector("svg");
+        if (!svg)
+            return null;
+        for (const node of [...svg.querySelectorAll("script, image, iframe, object, embed")])
+            node.remove();
+        for (const link of [...svg.querySelectorAll("a")])
+            link.replaceWith(...link.childNodes);
+        for (const element of [svg, ...svg.querySelectorAll("*")]) {
+            // Strict mode ignores a click line but still marks the node,
+            // which would give it a pointer for nothing.
+            element.classList.remove("clickable");
+            for (const attribute of [...element.attributes]) {
+                const name = attribute.name.toLowerCase();
+                if (name.startsWith("on") || name.endsWith("href") || name === "src")
+                    element.removeAttribute(attribute.name);
+            }
+            // A presentation attribute can't hold var(), a style can.
+            for (const property of ["fill", "stroke", "color"]) {
+                const value = element.getAttribute(property);
+                if (value && swapDiagramColours(value) !== value) {
+                    element.removeAttribute(property);
+                    element.style.setProperty(property, swapDiagramColours(value));
+                }
+            }
+        }
+        return svg;
+    }
+
+    // Mermaid's own frame (the viewBox) can miss part of the drawing: a node
+    // outside a subgraph it links into may be laid out above and left of
+    // it, and came out cut in half. So the drawing is measured in the page,
+    // out of sight, and the frame set to what is really there, with
+    // Mermaid's own 8 px of padding.
+    //
+    // Mermaid lays out at 16 px; sized in em, a diagram follows the text
+    // size, and at the default 20 px it is the size Mermaid meant. Like a
+    // graph, a wide diagram scrolls rather than shrinking out of legibility.
+    function fitDiagram(svg) {
+        const scratch = document.createElement("div");
+        scratch.style.cssText = "position: absolute; left: 0; top: 0; visibility: hidden;";
+        scratch.append(svg);
+        document.body.append(scratch);
+        try {
+            const box = svg.getBBox();
+            if (!(box.width > 0 && box.height > 0))
+                return false;
+            const padding = 8;
+            const frame = [box.x - padding, box.y - padding,
+                           box.width + 2 * padding, box.height + 2 * padding];
+            svg.setAttribute("viewBox", frame.map((n) => n.toFixed(3)).join(" "));
+            svg.removeAttribute("style");
+            svg.setAttribute("width", (frame[2] / 20).toFixed(3) + "em");
+            svg.setAttribute("height", (frame[3] / 20).toFixed(3) + "em");
+            return true;
+        } finally {
+            scratch.remove();
+        }
+    }
+
+    async function drawDiagram(source) {
+        const id = "omalorem-mermaid-" + ++diagrams.serial;
+        try {
+            const result = await window.mermaid.render(id, source);
+            const svg = themedDiagram(result.svg);
+            if (!svg || !fitDiagram(svg))
+                return graphError(source, "Mermaid could not draw this diagram");
+            return '<div class="mermaid">' + swapDiagramColours(svg.outerHTML) + "</div>";
+        } catch (error) {
+            return graphError(source, String((error && error.message) || error).trim()
+                || "Mermaid could not draw this diagram");
+        } finally {
+            // Mermaid measures in a scratch element of its own; on an error
+            // it can be left behind.
+            for (const stray of document.querySelectorAll("#d" + id + ", #" + id))
+                if (!stray.closest("#content"))
+                    stray.remove();
+        }
+    }
+
+    // Draws the diagrams the last render wanted, one at a time, then renders
+    // again. A diagram typed past while it waited is no longer wanted and
+    // is skipped.
+    function drawDiagrams() {
+        if (diagrams.state !== "ready" || diagrams.drawing)
+            return;
+        const next = [...diagrams.wanted].find((source) => !diagrams.drawn.has(source));
+        if (next === undefined) {
+            if (diagrams.changed && bridge) {
+                diagrams.changed = false;
+                render();
+            }
+            return;
+        }
+        diagrams.drawing = true;
+        drawDiagram(next).then((html) => {
+            diagrams.drawn.set(next, html);
+            diagrams.changed = true;
+            diagrams.drawing = false;
+            drawDiagrams();
+        });
+    }
+
+    function renderDiagram(tokens, index, options, env, self) {
+        const source = tokens[index].content;
+        if (diagrams.state === "failed")
+            return graphError(source, "Mermaid could not be loaded");
+        const html = diagrams.drawn.get(source);
+        if (html !== undefined) {
+            diagrams.used.add(source);
+            return html;
+        }
+        diagrams.wanted.add(source);
+        diagrams.pending = true;
+        return renderFence(tokens, index, options, env, self);
+    }
+
+    const renderFence = md.renderer.rules.fence;
+    md.renderer.rules.fence = function (tokens, index, options, env, self) {
+        const token = tokens[index];
+        const language = token.info.trim().split(/\s+/)[0].toLowerCase();
+        if (language === "mermaid")
+            return renderDiagram(tokens, index, options, env, self);
+        if (!graphLanguages.includes(language))
+            return renderFence(tokens, index, options, env, self);
+        if (graphs.state === "failed")
+            return graphError(token.content, "Graphviz could not be loaded");
+        if (graphs.state !== "ready") {
+            graphs.pending = true;
+            loadGraphviz();
+            return renderFence(tokens, index, options, env, self);
+        }
+        let html = graphs.current.get(token.content);
+        if (html === undefined)
+            html = graphs.previous.get(token.content);
+        if (html === undefined)
+            html = typesetGraph(token.content);
+        graphs.current.set(token.content, html);
+        return html;
+    };
+
     // Headings get GitHub-style ids, so [link](#some-heading) scrolls to
     // them: the text lower-cased, punctuation dropped, spaces as hyphens,
     // and -1, -2… on repeats.
@@ -290,6 +650,9 @@
     // performance budget in spec 5.4.
     const stats = { lastRender: null, renders: 0, repaints: 0 };
     window.omaloremPreview = stats;
+    // Whether Graphviz has loaded, for the tests.
+    Object.defineProperty(stats, "graphviz", { get: () => graphs.state });
+    Object.defineProperty(stats, "mermaid", { get: () => diagrams.state });
 
     // Makes Chromium send a fresh frame although nothing on the page has
     // changed. When the window comes back from a hidden workspace, Qt may
@@ -440,6 +803,12 @@
         const scrollTop = scroller.scrollTop;
         mathCache.previous = mathCache.current;
         mathCache.current = new Map();
+        graphs.previous = graphs.current;
+        graphs.current = new Map();
+        graphs.pending = false;
+        diagrams.pending = false;
+        diagrams.wanted = new Set();
+        diagrams.used = new Set();
 
         const container = content();
         const blocks = renderBlocks(bridge.markdown, { baseUrl: bridge.baseUrl });
@@ -453,7 +822,19 @@
         result.ms = performance.now() - started;
         stats.lastRender = result;
         stats.renders++;
-        acknowledge(bridge.markdownRevision);
+        // Drawn diagrams no longer in the document are dropped.
+        for (const source of [...diagrams.drawn.keys()]) {
+            if (!diagrams.used.has(source))
+                diagrams.drawn.delete(source);
+        }
+        if (diagrams.pending) {
+            loadMermaid();
+            drawDiagrams();
+        }
+        // A graph or diagram still showing as code isn't the finished page;
+        // the render once they are drawn acknowledges instead.
+        if (!graphs.pending && !diagrams.pending)
+            acknowledge(bridge.markdownRevision);
     }
 
     // Tells the bridge a revision is on the page once its fonts and images

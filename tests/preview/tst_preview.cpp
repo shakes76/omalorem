@@ -183,6 +183,152 @@ private slots:
         QCOMPARE(js("document.querySelectorAll('#content s').length").toInt(), 1);
     }
 
+    // Spec 4.11: Viz.js is 1.3 MB, so it loads only once a document has a
+    // graph. While it loads the fence shows as code, and the page doesn't
+    // acknowledge the revision until the graph is drawn, which is what a
+    // PDF of it waits for.
+    void loadsGraphvizOnlyForGraphs() {
+        QCOMPARE(js("window.omaloremPreview.graphviz").toString(), QStringLiteral("idle"));
+        QCOMPARE(js("typeof window.Viz").toString(), QStringLiteral("undefined"));
+
+        QVERIFY(renderFixture(QStringLiteral("graphviz.md")));
+        QTRY_VERIFY_WITH_TIMEOUT(m_bridge->renderedCurrent(), 20000);
+        QCOMPARE(js("window.omaloremPreview.graphviz").toString(), QStringLiteral("ready"));
+        QCOMPARE(js("document.querySelectorAll('#content .graphviz > svg').length").toInt(), 2);
+        QVERIFY(js("document.getElementById('content').textContent").toString()
+                    .contains(QStringLiteral("The paragraph after the graphs still renders.")));
+        QCOMPARE(blockedRequests(), QStringList());
+    }
+
+    void drawsGraphsInTheThemeColours() {
+        QVERIFY(renderFixture(QStringLiteral("graphviz.md")));
+        QCOMPARE(js("document.querySelectorAll('#content .graphviz > svg').length").toInt(), 2);
+        const QString labels = js("document.querySelector('#content .graphviz').textContent").toString();
+        QVERIFY(labels.contains(QStringLiteral("Saved?")));
+        QVERIFY(!labels.contains(QStringLiteral("rankdir")));
+
+        // Black becomes the text colour; a colour of the graph's own stays.
+        QCOMPARE(js("document.querySelectorAll('.graphviz [fill=black], .graphviz [stroke=black]').length").toInt(), 0);
+        QCOMPARE(js("getComputedStyle(document.querySelector('.graphviz g.edge path')).stroke").toString(),
+                 QStringLiteral("rgb(240, 241, 242)"));
+        QCOMPARE(js("getComputedStyle(document.querySelector('.graphviz g.node text')).fill").toString(),
+                 QStringLiteral("rgb(240, 241, 242)"));
+        QVERIFY(js("document.querySelectorAll('.graphviz [stroke=red]').length").toInt() >= 1);
+        // No background, and labels in the page's mono font.
+        QCOMPARE(js("[...document.querySelectorAll('.graphviz [fill=white]')].length").toInt(), 0);
+        QVERIFY(js("getComputedStyle(document.querySelector('.graphviz text')).fontFamily").toString()
+                    .contains(QStringLiteral("iA Writer Mono S")));
+
+        // The graph's URL and href become nothing that can be clicked.
+        QCOMPARE(js("document.querySelectorAll('.graphviz a, .graphviz script').length").toInt(), 0);
+        QCOMPARE(js("[...document.querySelectorAll('.graphviz *')].filter(e => [...e.attributes]"
+                    ".some(a => /href$|^on/i.test(a.name))).length").toInt(), 0);
+
+        // A broken graph shows its source in the accent colour with the
+        // message; ordinary code stays code.
+        QCOMPARE(js("document.querySelectorAll('#content .diagram-error').length").toInt(), 1);
+        QVERIFY(js("document.querySelector('.diagram-error figcaption').textContent").toString()
+                    .contains(QStringLiteral("syntax error")));
+        QCOMPARE(js("getComputedStyle(document.querySelector('.diagram-error pre')).color").toString(),
+                 QStringLiteral("rgb(171, 205, 239)"));
+        QCOMPARE(js("document.querySelectorAll('#content code.language-c').length").toInt(), 1);
+
+        // Typing elsewhere keeps the drawn graphs' nodes.
+        js("document.querySelectorAll('.graphviz').forEach(g => g.omaloremMark = true); true");
+        QVERIFY(renderMarkdown(fixture(QStringLiteral("graphviz.md")) + QStringLiteral("\nMore."),
+                               QStringLiteral("graphviz-typed")));
+        QCOMPARE(js("[...document.querySelectorAll('.graphviz')].filter(g => g.omaloremMark).length").toInt(), 2);
+    }
+
+    // Spec 4.12: Mermaid loads only once a document has a diagram, draws
+    // in the background while the fence shows as code, and the revision is
+    // acknowledged only once every diagram is drawn.
+    void loadsMermaidOnlyForDiagrams() {
+        QCOMPARE(js("window.omaloremPreview.mermaid").toString(), QStringLiteral("idle"));
+        QCOMPARE(js("typeof window.mermaid").toString(), QStringLiteral("undefined"));
+
+        QVERIFY(renderFixture(QStringLiteral("mermaid.md")));
+        QTRY_VERIFY_WITH_TIMEOUT(m_bridge->renderedCurrent(), 30000);
+        QCOMPARE(js("window.omaloremPreview.mermaid").toString(), QStringLiteral("ready"));
+        QCOMPARE(js("document.querySelectorAll('#content .mermaid > svg').length").toInt(), 2);
+        QVERIFY(js("document.getElementById('content').textContent").toString()
+                    .contains(QStringLiteral("The paragraph after the diagrams still renders.")));
+        // Mermaid's scratch elements don't stay behind, and nothing left qrc.
+        QCOMPARE(js("document.body.children.length").toInt(), 1);
+        QCOMPARE(blockedRequests(), QStringList());
+    }
+
+    void drawsDiagramsInTheThemeColours() {
+        QVERIFY(renderFixture(QStringLiteral("mermaid.md")));
+        QTRY_VERIFY_WITH_TIMEOUT(m_bridge->renderedCurrent(), 30000);
+        QCOMPARE(js("document.querySelectorAll('#content .mermaid > svg').length").toInt(), 2);
+        const QString labels = js("document.querySelector('#content .mermaid').textContent").toString();
+        QVERIFY(labels.contains(QStringLiteral("Reading Notes (This Folder)")));
+        QVERIFY(!labels.contains(QStringLiteral("subgraph")));
+        // A \n in a quoted label is a line break, and a label is not
+        // wrapped again where it has breaks of its own.
+        QVERIFY(js("[...document.querySelectorAll('.mermaid .nodeLabel')]"
+                   ".some(l => l.innerHTML.includes('Vectors<br>and Spaces'))").toBool());
+        QCOMPARE(js("[...document.querySelectorAll('.mermaid .nodeLabel')]"
+                    ".find(l => l.textContent.startsWith('Ch. 2')).querySelectorAll('br').length").toInt(), 1);
+
+        // The whole drawing is inside the diagram's frame. Mermaid's own
+        // frame cut off the node outside the subgraph it links into.
+        QCOMPARE(js("[...document.querySelectorAll('.mermaid svg')].filter(svg => {"
+                    " const [x, y, w, h] = svg.getAttribute('viewBox').split(' ').map(Number);"
+                    " const b = svg.getBBox();"
+                    " return b.x < x || b.y < y || b.x + b.width > x + w || b.y + b.height > y + h; }).length")
+                     .toInt(), 0);
+
+        // No stand-in colour survives, and the drawing takes the theme's.
+        QCOMPARE(js("[...document.querySelectorAll('.mermaid')].map(m => m.innerHTML).join('')"
+                    ".match(/#(e7e7e7|181818|8f8f8f|2b2b2b|212121|5a5a5a)\\b|rgba?\\((24|231|143|43|33|90),\\s*\\2,\\s*\\2/gi)")
+                     .toStringList(), QStringList());
+        const char *edgeStroke = "getComputedStyle(document.querySelector('.mermaid .flowchart-link')).stroke";
+        const char *labelColour = "getComputedStyle(document.querySelector('.mermaid .nodeLabel')).color";
+        QCOMPARE(js(edgeStroke).toString(), QStringLiteral("rgb(240, 241, 242)"));
+        QCOMPARE(js(labelColour).toString(), QStringLiteral("rgb(240, 241, 242)"));
+        QVERIFY(js("getComputedStyle(document.querySelector('.mermaid .nodeLabel')).fontFamily").toString()
+                    .contains(QStringLiteral("iA Writer Mono S")));
+        // A theme change reaches a drawn diagram without drawing it again.
+        js("document.querySelector('.mermaid svg').omaloremMark = true; true");
+        m_bridge->setTheme(QStringLiteral("#ffffff"), QStringLiteral("#102030"),
+                           QStringLiteral("#abcdef"), QStringLiteral("#123456"), false);
+        QTRY_COMPARE(js(edgeStroke).toString(), QStringLiteral("rgb(16, 32, 48)"));
+        QVERIFY(js("document.querySelector('.mermaid svg').omaloremMark === true").toBool());
+        m_bridge->setTheme(QStringLiteral("#0a0b0c"), QStringLiteral("#f0f1f2"),
+                           QStringLiteral("#abcdef"), QStringLiteral("#123456"), true);
+        QTRY_COMPARE(js(edgeStroke).toString(), QStringLiteral("rgb(240, 241, 242)"));
+
+        // The click line and any link become nothing that can act.
+        QCOMPARE(js("document.querySelectorAll('.mermaid a, .mermaid script, .mermaid .clickable').length").toInt(), 0);
+        QCOMPARE(js("[...document.querySelectorAll('.mermaid *')].filter(e => [...e.attributes]"
+                    ".some(a => /href$|^on/i.test(a.name))).length").toInt(), 0);
+
+        // A broken diagram shows its source and Mermaid's message.
+        QCOMPARE(js("document.querySelectorAll('#content .diagram-error').length").toInt(), 1);
+        QVERIFY(js("document.querySelector('.diagram-error figcaption').textContent").toString()
+                    .contains(QStringLiteral("Parse error")));
+
+        // A diagram wider than the column scrolls inside its block, and its
+        // left edge can be reached.
+        const QVariantMap wide = js(QStringLiteral(
+            "(() => { const svg = document.querySelector('.mermaid svg');"
+            " const box = svg.parentElement; box.style.width = '200px';"
+            " const r = {left: svg.getBoundingClientRect().left - box.getBoundingClientRect().left,"
+            "  scrolls: box.scrollWidth > box.clientWidth};"
+            " box.style.width = ''; return r; })()")).toMap();
+        QVERIFY(wide.value(QStringLiteral("scrolls")).toBool());
+        QVERIFY(wide.value(QStringLiteral("left")).toDouble() >= 0);
+
+        // Typing elsewhere keeps the drawn diagrams' nodes.
+        js("document.querySelectorAll('.mermaid').forEach(g => g.omaloremMark = true); true");
+        QVERIFY(renderMarkdown(fixture(QStringLiteral("mermaid.md")) + QStringLiteral("\nMore."),
+                               QStringLiteral("mermaid-typed")));
+        QTRY_VERIFY_WITH_TIMEOUT(m_bridge->renderedCurrent(), 30000);
+        QCOMPARE(js("[...document.querySelectorAll('.mermaid')].filter(g => g.omaloremMark).length").toInt(), 2);
+    }
+
     void keepsPageFromScrollingSideways() {
         QVERIFY(renderFixture(QStringLiteral("sample.md")));
         const QVariantMap sizes = js(QStringLiteral(
@@ -953,6 +1099,70 @@ private slots:
         }
         const QImage image = pdf.render(0, (page * 0.5).toSize());
         QCOMPARE(QColor(image.pixel(5, 5)), QColor(Qt::white));
+    }
+
+    // A PDF of a document with graphs, from a page that has never loaded
+    // Graphviz: export waits until they are drawn, not shown as code.
+    void exportsPdfWithDrawnGraphs() {
+        QSettings().setValue(QStringLiteral("preview/visible"), false);
+        auto editor = createEditor();
+        const auto cleanup = qScopeGuard([&] {
+            closeEditor(editor);
+            QSettings().remove(QStringLiteral("preview"));
+        });
+        QVERIFY(editor.window);
+        editor.backend->open(fixtureUrl(QStringLiteral("graphviz.md")));
+        QObject *integration = editor.window->findChild<QObject *>(QStringLiteral("previewIntegration"));
+        QVERIFY(integration);
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath(QStringLiteral("graphviz.pdf"));
+        QVERIFY(QMetaObject::invokeMethod(
+            integration, "requestOutput",
+            Q_ARG(QVariant, QVariantMap({{QStringLiteral("kind"), QStringLiteral("pdf")},
+                                         {QStringLiteral("url"), QUrl::fromLocalFile(path)}}))));
+        QTRY_COMPARE_WITH_TIMEOUT(editor.backend->status(), QStringLiteral("Exported graphviz.pdf"), 30000);
+
+        QPdfDocument pdf;
+        QCOMPARE(pdf.load(path), QPdfDocument::Error::None);
+        QString all;
+        for (int i = 0; i < pdf.pageCount(); ++i)
+            all += pdf.getAllText(i).text();
+        QVERIFY(all.contains(QStringLiteral("Saved?")));
+        QVERIFY(!all.contains(QStringLiteral("rankdir")));
+    }
+
+    // The same for Mermaid, which draws asynchronously.
+    void exportsPdfWithDrawnDiagrams() {
+        QSettings().setValue(QStringLiteral("preview/visible"), false);
+        auto editor = createEditor();
+        const auto cleanup = qScopeGuard([&] {
+            closeEditor(editor);
+            QSettings().remove(QStringLiteral("preview"));
+        });
+        QVERIFY(editor.window);
+        editor.backend->open(fixtureUrl(QStringLiteral("mermaid.md")));
+        QObject *integration = editor.window->findChild<QObject *>(QStringLiteral("previewIntegration"));
+        QVERIFY(integration);
+
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString path = directory.filePath(QStringLiteral("mermaid.pdf"));
+        QVERIFY(QMetaObject::invokeMethod(
+            integration, "requestOutput",
+            Q_ARG(QVariant, QVariantMap({{QStringLiteral("kind"), QStringLiteral("pdf")},
+                                         {QStringLiteral("url"), QUrl::fromLocalFile(path)}}))));
+        QTRY_COMPARE_WITH_TIMEOUT(editor.backend->status(), QStringLiteral("Exported mermaid.pdf"), 30000);
+
+        QPdfDocument pdf;
+        QCOMPARE(pdf.load(path), QPdfDocument::Error::None);
+        QString all;
+        for (int i = 0; i < pdf.pageCount(); ++i)
+            all += pdf.getAllText(i).text();
+        QVERIFY(all.contains(QStringLiteral("Reading Notes")));
+        QVERIFY(all.contains(QStringLiteral("Talk 2: Details")));
+        QVERIFY2(!all.contains(QStringLiteral("N1 -->")), qPrintable(all));
     }
 
     // Ctrl+P's path: Backend hands print to the preview, which renders a

@@ -7,7 +7,7 @@ pkgrel=1
 pkgdesc='Distraction-free Markdown writer with a live KaTeX math preview, built with Qt Quick'
 arch=('x86_64')
 url='https://github.com/shakes76/omalorem'
-license=('MIT')
+license=('MIT' 'EPL-2.0' 'Apache-2.0' 'BSD-3-Clause' 'ISC' 'Unlicense')
 install='omalorem.install'
 depends=('qt6-base' 'qt6-declarative' 'xdg-desktop-portal')
 makedepends=('gcc' 'make' 'qt6-base' 'qt6-declarative')
@@ -42,6 +42,12 @@ package() {
   make -C build/preview-plugin install INSTALL_ROOT="$pkgdir"
   /usr/bin/install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   /usr/bin/install -Dm644 fonts/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/OFL.txt"
+  # Graphviz, inside the preview's Viz.js (third_party/VERSIONS).
+  /usr/bin/install -Dm644 third_party/viz/LICENSE.graphviz "$pkgdir/usr/share/licenses/$pkgname/EPL-2.0-graphviz.txt"
+  # Mermaid and every library its bundle carries.
+  /usr/bin/install -Dm644 third_party/mermaid/LICENSE "$pkgdir/usr/share/licenses/$pkgname/mermaid/LICENSE"
+  /usr/bin/install -Dm644 third_party/mermaid/THIRD_PARTY_NOTICES "$pkgdir/usr/share/licenses/$pkgname/mermaid/THIRD_PARTY_NOTICES"
+  /usr/bin/install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/mermaid/bundled" third_party/mermaid/bundled-licenses/*
   /usr/bin/install -Dm644 "$startdir/omalorem.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/omalorem.svg"
   /usr/bin/install -Dm644 "$startdir/omalorem.desktop" "$pkgdir/usr/share/applications/omalorem.desktop"
 }

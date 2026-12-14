@@ -1,6 +1,6 @@
 # Omalorem — Development status
 
-Last updated: 2026-12-02 · Branch: `main`, pushed to `origin` (github.com/shakes76/omalorem). Upstream Omawrite is the `upstream` remote. Releases: `omalorem-v0.7.1` (current), then `omalorem-v0.7.0`, `omalorem-v0.6.0`, `omalorem-v0.5.0`, `omalorem-v0.4.0`, `omalorem-v0.3.0`, `omalorem-v0.2.0` and `omaview-v0.1.0` (the last commit under the old name). Release tags carry the name, because upstream's `v…` tags are in this repository
+Last updated: 2026-12-14 · Branch: `m14-graphviz` (M14, not yet merged); `main` pushed to `origin` (github.com/shakes76/omalorem). Upstream Omawrite is the `upstream` remote. Releases: `omalorem-v0.7.1` (current), then `omalorem-v0.7.0`, `omalorem-v0.6.0`, `omalorem-v0.5.0`, `omalorem-v0.4.0`, `omalorem-v0.3.0`, `omalorem-v0.2.0` and `omaview-v0.1.0` (the last commit under the old name). Release tags carry the name, because upstream's `v…` tags are in this repository
 
 This is the working log for developers and coding agents. It records where the project
 stands, how the code is laid out, the rules every change must follow, and what was done
@@ -38,11 +38,14 @@ the gap should be fixed or raised.
 | Release 0.7.0 | Done | Tag `omalorem-v0.7.0`; `pkgver` 0.7.0 |
 | M12 caret and focus fix | Done | Commit `3100a20`, merged. Reported by the owner. See §8 and SPEC §4.9 |
 | Release 0.7.1 | Done | Tag `omalorem-v0.7.1`; `pkgver` 0.7.1 |
+| M14 Diagrams | Done, on `m14-graphviz` | `dot`/`graphviz` fences drawn by a vendored Viz.js, `mermaid` fences by a vendored Mermaid. See §7 and SPEC §4.11, §4.12 |
 
 What works today:
 - The preview opens as its own top-level window with no transient parent, so Hyprland tiles it beside the editor.
 - `Ctrl+E` and the footer preview button show and hide it, and the setting is saved in `preview/visible`.
 - Markdown (CommonMark and GFM tables, strikethrough, autolinks, task lists) and KaTeX math (`$`, `$$`, `\(…\)`, `\[…\]`) render from qrc, with no network access.
+- Fences marked `dot` or `graphviz` are drawn as SVG by Viz.js (Graphviz 16.1.3 as WebAssembly), loaded from qrc the first time a document has a graph. Graphs take the theme's text colour and the text size; a broken one shows its source and Graphviz's message.
+- Fences marked `mermaid` are drawn by Mermaid 12.4.0, loaded the same way, in the background one at a time; the theme's colours apply live through CSS variables, and a wide diagram scrolls sideways in its block.
 - Theme colours, light and dark mode, and the desktop text scale apply live.
 - `Ctrl+Shift+T` switches the preview's prose between iA Writer Mono S and Quattro S, saved in `preview/font`. Code stays in Mono, and the column width doesn't change.
 - The preview re-renders 120 ms after the last keystroke. Open, reload and recovery render at once.
@@ -66,7 +69,7 @@ What works today:
 - Spell check underlines unknown words in the editor, skipping code spans, fenced code, math, link URLs, bare URLs, addresses, words with digits and single letters. Right-click an underlined word for suggestions, Add to dictionary or Ignore in this document. `Ctrl+Shift+C` toggles it, saved as `editor/spellCheck`, on by default. Hunspell with the system's dictionaries; the dictionary is read on the first word checked (30–35 ms) and not at all when the feature is off. Works in `no_preview` builds.
 - `no_preview` builds are plain Omawrite with the Omalorem name.
 
-Tests: `bin/test` passes both targets. `tst_omalorem` has 51 passed. `tst_preview` has 40 passed, with no expected failures. `patchesOnlyChangedBlocks` logs the render timing (§5).
+Tests: `bin/test` passes both targets. `tst_omalorem` has 51 passed (50 and one skip on a machine with no hunspell dictionary). `tst_preview` has 46 passed, with no expected failures. `patchesOnlyChangedBlocks` logs the render timing (§5).
 
 ## 2. Rules for every change
 
@@ -100,12 +103,14 @@ src/
     PreviewWindow.qml                 top-level window: title, close-to-hide, find focus, F11, repaint on
                                       return, PDF export and print (produce)
 third_party/                          markdown-it 14.3.2, markdown-it-texmath 1.0.0, katex 0.16.47,
-                                      qwebchannel.js (Qt 6.11.2); VERSIONS has the pins and sha256s
+                                      viz.js 3.32.0 (Graphviz), mermaid 12.4.0, qwebchannel.js (Qt 6.11.2);
+                                      VERSIONS has the pins and sha256s
 fonts/                                upstream's Mono S (.ttf, editor), plus Quattro S (.woff2, preview plugin only)
 tests/
   tst_omalorem.cpp, tests.pro          editor, backend and bridge tests (no WebEngine)
   preview/                            tst_preview: real WebEngineView offscreen, plus the integration tests
-  fixtures/                           sample, math-valid, math-invalid, currency, code, raw-html, remote .md, pixel.png
+  fixtures/                           sample, math-valid, math-invalid, currency, code, raw-html, remote,
+                                      graphviz, mermaid .md, pixel.png
 pkgbuild/                             PKGBUILD (installs the binary and the plugin), desktop file, icon, install hook
 bin/
   build, test, install                upstream scripts; bin/test has appended lines for the preview tests
@@ -215,6 +220,72 @@ Render budget at M2, from `tst_preview`'s log, offscreen with no GPU:
 0.7.1 is released, so nothing is built and waiting. SPEC §11 holds the future features, §10 the open questions, and §6 what still wants checking by hand on Hyprland.
 
 Two things are open before Omalorem is published anywhere, and the first is now the biggest thing on the list. Upstream Omawrite has moved to **0.7.2** — 201 commits past the fork point at Omawrite 0.5.0 (`8f98892`) — so a rebase is overdue; the additive audit in §5 is what makes it cheap. One conflict is certain and it is the good kind: upstream's `feature/shortcuts-dialog` (`6a2bb95`) and `d0ed34c` replaced the inline `Ctrl+?` reference string with a `ShortcutsDialog.qml` component, so the one line this fork modifies no longer exists upstream. Resolving it means adding the fork's shortcut rows to that new component instead — after which the diff against upstream is **purely additive**, with no modified-line exception left at all. The two functions the newest changes insert into, `suggestedFileName()` and `completePendingAction()`, are both untouched upstream, so those insertions still apply as they stand. And `pkgbuild/PKGBUILD` builds from `$startdir/..` with an empty `source=()`, which suits `bin/install` and neither the AUR nor the Omarchy package repository: a release PKGBUILD has to fetch the tag tarball or a pinned `git+https` source, build in `$srcdir`, keep the plugin's install line, and list `OFL-1.1` beside `MIT` for the bundled fonts.
+
+### Done: M14, diagrams in Graphviz and Mermaid
+
+Flow charts and other diagrams, drawn in the preview. Scope in SPEC §4.11 (Graphviz) and
+§4.12 (Mermaid). On `m14-graphviz`, not yet merged or released. Graphviz came first, from
+a request for "dot flow charts"; the owner's actual notes turned out to be Mermaid, so
+Mermaid followed in the same milestone. A real document of theirs with six flow charts was
+rendered offscreen and looked at before it was called done.
+
+Findings:
+- **WebAssembly in the page, not the system's `dot`.** Viz.js 3.32.0 embeds Graphviz
+  16.1.3 as WebAssembly inside its one script (no `fetch`), so it vendors like KaTeX and
+  needs no C++ at all. The only sandbox change is `'wasm-unsafe-eval'` in the CSP's
+  `script-src`; without it Chromium refuses to compile the module. The npm package has
+  no licence file, so `viz/LICENSE` comes from the repository's `v3` branch, and
+  Graphviz's EPL-2.0 and Expat's licence sit beside it. The PKGBUILD lists `EPL-2.0` and
+  installs Graphviz's licence.
+- **Lazy, and output waits for it.** The script is injected on the first `dot` fence.
+  Until `Viz.instance()` resolves the fence renders as code and `graphs.pending` is set,
+  and `render()` then skips `acknowledge()`, so `renderedRevision` only reaches the
+  current revision once the graphs are drawn. `exportsPdfWithDrawnGraphs` covers the
+  case that matters: a fresh, hidden preview page exporting a document with graphs.
+- **Graphviz's SVG has comments**, the XML prolog and the doctype; any comment inside a
+  block's HTML would split it in `createNodes()`, which uses comments as block markers.
+  The SVG is parsed with `DOMParser` and re-serialised from the `<svg>` element, which
+  drops all three, and the same pass does the theming and the stripping of links.
+- **Fonts.** Graphviz in WebAssembly has no font files and estimates label widths from
+  built-in metrics. Laying out as Courier and drawing in iA Writer Mono S, both 0.6 em a
+  character, keeps labels inside their shapes. Checked by eye in an offscreen grab.
+- `window.omaloremPreview.graphviz` reports `idle`, `loading`, `ready` or `failed`, for
+  the tests.
+
+Mermaid findings:
+- **Asynchronous, unlike everything else in the page.** `mermaid.render()` returns a
+  promise and lays out in the live document, so diagrams can't be drawn inside
+  markdown-it's synchronous fence rule. The rule returns the drawn HTML if it has it,
+  and otherwise records the source in `diagrams.wanted` and returns the fence as code.
+  `drawDiagrams()` draws the wanted ones one at a time and calls `render()` once none
+  are left; that render finds them all and acknowledges. Entries not used by a render are
+  dropped.
+- **Mermaid's SVG is HTML, not XML.** Its labels are `<foreignObject>`s holding HTML
+  with unclosed `<br>`s, so `DOMParser` as XML fails on them; it is parsed through a
+  `<template>` instead.
+- **Its frame can be wrong.** With a node outside a subgraph it links into, Mermaid laid
+  the node out above and left of its own `viewBox` (content from x −83 against a frame
+  starting at 4), and the preview and the PDF both showed it cut in half. `fitDiagram()`
+  measures the SVG with `getBBox()` in a hidden scratch element and sets the frame from
+  that. A test checks every drawing sits inside its frame.
+- **Centring with `text-align` hid the left of a wide diagram.** Chromium centres an
+  inline box wider than its line, so it overflowed to the left where no scroll reaches.
+  `display: block; margin: 0 auto` overflows to the right only. Graphviz had the same
+  bug and shares the fix.
+- **Stand-in colours must be greys.** The first try used near-magenta stand-ins, and the
+  colours Mermaid derived from them (an inverted arrowhead, a half-alpha label
+  background as `rgba`) came out pink and green. Greys survive a hue turn, and the swap
+  handles `rgba()` by mixing the variable with transparent at the same alpha.
+- **Wrapping.** Mermaid wraps labels at 200 px, about 20 characters of mono at 16 px, so
+  the guide's two-line labels came out seven lines tall; `flowchart.wrappingWidth` is 400.
+- Strict mode ignores a `click` line but still marks the node `clickable` (a pointer
+  cursor for nothing), so that class is stripped too.
+- Licences: Mermaid's npm package carries its own `LICENSE` and `THIRD_PARTY_NOTICES`
+  but not its bundled dependencies', so those came from a scratch
+  `npm install --ignore-scripts` (76 packages) into `mermaid/bundled-licenses/`.
+
+Still for a human on Hyprland: graphs and diagrams in light and dark themes, at text
+sizes 0.7 and 1.5, and on paper.
 
 ### Done: the name Save suggests
 

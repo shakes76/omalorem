@@ -27,6 +27,31 @@ katex 0.16.47
            katex.min.css 0289a02cf451a44dd73add683a09644252363871ac11713a647b732cee8b1ee3
   licence: MIT, katex/LICENSE
 
+viz.js 3.32.0 (@viz-js/viz; Graphviz 16.1.3 and Expat 2.11.0 compiled to WebAssembly)
+  source:  https://www.npmjs.com/package/@viz-js/viz/v/3.32.0
+  files:   viz/viz-global.js (dist UMD build, the WebAssembly embedded)
+  sha256:  b38fbaae1712eb5bf52e3e34da8f85d0b8cedff55f81bd4e2905f8e1ec77eb96
+  licence: MIT, viz/LICENSE (from github.com/mdaines/viz-js, branch v3; the npm
+           package carries none). Bundles Graphviz under EPL-2.0,
+           viz/LICENSE.graphviz (COPYING at Graphviz 16.1.3), and Expat under
+           MIT, viz/LICENSE.expat (COPYING at R_2_11_0)
+  loaded:  only when a document has a dot or graphviz fence (spec 4.11); the
+           page's CSP allows 'wasm-unsafe-eval' for it
+
+mermaid 12.4.0
+  source:  https://www.npmjs.com/package/mermaid/v/12.4.0
+  files:   mermaid/mermaid.min.js (dist IIFE build; sets globalThis.mermaid)
+  sha256:  c0891e4c0413d0710ad193b431d8cbbe9d031636e51c467d11daa4721ba22094
+  licence: MIT, mermaid/LICENSE; mermaid/THIRD_PARTY_NOTICES (Pele, MIT)
+  bundles: its whole production dependency tree (d3, dagre-d3-es, cytoscape,
+           elkjs, dompurify, katex, marked, khroma, chevrotain, roughjs, …):
+           MIT and ISC, with Apache-2.0 (chevrotain), BSD-3-Clause (d3-*),
+           MPL-2.0 OR Apache-2.0 (dompurify), EPL-2.0 OR GPL-3.0-or-later
+           (elkjs) and Unlicense (robust-predicates). One licence file per
+           package in mermaid/bundled-licenses/, taken from an
+           `npm install --ignore-scripts mermaid@12.4.0` in a scratch directory.
+  loaded:  only when a document has a mermaid fence (spec 4.12)
+
 qwebchannel.js (Qt WebChannel 6.11.2)
   source:  /usr/share/qt6/webchannel/qwebchannel.js from Arch qt6-webchannel 6.11.2-1
   files:   qwebchannel/qwebchannel.js

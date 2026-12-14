@@ -34,6 +34,13 @@ Omalorem was first released as Omaview 0.1.0 (tag `omaview-v0.1.0`).
   environments such as `align`, `cases` and `pmatrix` work inside display math. A bad
   expression is shown as its source, in the accent colour, with KaTeX's error as a tooltip.
   The rest of the document still renders. Dollar amounts like `$5 and $10` stay text.
+- **Diagrams.** A fenced block marked `mermaid` is drawn by
+  [Mermaid](https://mermaid.js.org): flow charts, sequence diagrams and the rest. One
+  marked `dot` or `graphviz` is drawn by [Graphviz](https://graphviz.org). Both follow the
+  theme's colours and the text size, and both run inside the preview, so nothing needs
+  installing and nothing goes online. A diagram wider than the column scrolls sideways
+  within its block. One that doesn't parse shows its source in the accent colour, with
+  the error under it.
 - **Live updates.** The preview re-renders 120 ms after you stop typing, and only the
   blocks you changed are re-rendered and re-typeset.
 - **Scroll sync.** The preview follows the editor as you scroll, until you scroll the
@@ -160,5 +167,9 @@ The preview also bundles iA Writer Quattro S under the same licence.
 
 The preview bundles [markdown-it](https://github.com/markdown-it/markdown-it) (MIT),
 [markdown-it-texmath](https://github.com/goessner/markdown-it-texmath) (MIT),
-[KaTeX](https://github.com/KaTeX/KaTeX) (MIT) and Qt's `qwebchannel.js` (LGPL-3.0). The
-exact versions, checksums and licence files are in `third_party/`.
+[KaTeX](https://github.com/KaTeX/KaTeX) (MIT),
+[Mermaid](https://github.com/mermaid-js/mermaid) (MIT, with the libraries it bundles under
+MIT, ISC, Apache-2.0, BSD-3-Clause, MPL-2.0 or Apache-2.0, EPL-2.0 or GPL-3.0, and the
+Unlicense), [Viz.js](https://github.com/mdaines/viz-js) (MIT), which contains
+[Graphviz](https://graphviz.org) (EPL-2.0) and [Expat](https://libexpat.github.io) (MIT)
+compiled to WebAssembly, and Qt's `qwebchannel.js` (LGPL-3.0). The exact versions, checksums and licence files are in `third_party/`.

@@ -1,6 +1,6 @@
 # Omalorem — Specification
 
-Status: v2.2 · 2026-12-02 · M12's caret-and-focus fix (§4.9) released as 0.7.1
+Status: v2.3 · 2026-12-14 · M14, Graphviz and Mermaid diagrams (§4.11, §4.12), on `m14-graphviz`; 0.7.1 is the current release
 Upstream: [omacom-io/omawrite](https://github.com/omacom-io/omawrite) (MIT), forked at `8f98892` (Omawrite 0.5.0)
 
 ## 1. Purpose
@@ -68,13 +68,16 @@ future features (§11), in case other users want it.
 - Export to PDF with the math rendered, and printing through the preview.
 - **Following links to other Markdown files** in the document's folder, with back and
   forward through the documents visited (M7, §4.5).
+- **Diagrams:** a fence marked `dot` or `graphviz` is drawn by Graphviz, and one marked
+  `mermaid` by Mermaid (M14, §4.11 and §4.12).
 
 ### Out of scope (v1)
 - **Raw HTML.** It is always escaped and shown as text. There is no sanitiser and no
   opt-in.
 - **Remote content.** Remote images, web fonts and iframes are always blocked, and there
   is no per-document opt-in.
-- Mermaid, diagrams and syntax-highlighted code in the preview.
+- Diagram languages other than Graphviz's DOT and Mermaid, and syntax-highlighted code in
+  the preview.
 - Editing inside the preview.
 - A settings UI. Preferences go in `QSettings` and are changed through shortcuts only.
 - A dedicated preview-only mode. To read, fullscreen the preview window instead
@@ -474,6 +477,83 @@ the first word checked, during the first highlight of a loaded document, and not
 when spell check is off. A check after that takes about **8 µs**, and repeats come from
 a per-word cache.
 
+### 4.11 Graphviz graphs (M14)
+
+Flow charts, state machines and dependency graphs are written in Graphviz's DOT language,
+and the preview draws them. A fenced block whose info string starts with `dot` or
+`graphviz` (in any case) becomes an inline SVG; every other fence stays code.
+
+````markdown
+```dot
+digraph { draft -> review -> done; review -> draft [label="changes"]; }
+```
+````
+
+- **In the page, offline.** Graphviz runs as WebAssembly through Viz.js, vendored in
+  `third_party/viz/` and compiled into the plugin's qrc like KaTeX. Nothing is installed
+  on the system and nothing is fetched, so principle 3 holds. The page's CSP gains
+  `'wasm-unsafe-eval'`, which lets it compile WebAssembly and nothing else; JavaScript
+  `eval` stays refused.
+- **Loaded when needed.** Viz.js is 1.3 MB, so the page loads it the first time a document
+  has a graph, never at start-up. Until it is ready the fence shows as code, then the
+  page re-renders. A document without graphs never pays for it.
+- **Themed.** Graphviz draws black on white. The background is dropped (`bgcolor` is
+  transparent) and black strokes, fills and text become `currentColor`, so a graph takes
+  the theme's text colour live and prints dark on paper. Colours the graph sets itself
+  stay. Labels are laid out as Courier and shown in iA Writer Mono S, which has the same
+  advance, so they fit their shapes. The size is set in `em` from Graphviz's points, so a
+  graph follows the text size; at the default 20 px it is the size Graphviz meant.
+- **Nothing in a graph can act.** `URL`, `href` and the like would become SVG links;
+  they are unwrapped, and any `href` or `on…` attribute, `<script>`, `<foreignObject>` and
+  `<image>` is removed. The page never navigates (§4.4).
+- **Errors** are shown the way math errors are: the graph's source in `--accent`, with
+  Graphviz's message under it in `--muted`. The rest of the document renders.
+- **Wide graphs** scroll sideways inside their own block, like display math. In print
+  they shrink to the column, and a graph is not split across pages.
+- **Output waits for graphs.** The page does not acknowledge a revision (§5.5) while a
+  graph is still showing as code, so a PDF or print made straight after opening a
+  document has the graphs drawn.
+- **Cost:** drawn graphs are cached by source for one render, like KaTeX output, and a
+  graph's block keeps its node when other blocks change (§5.4).
+- The editor needs nothing new: a DOT fence is fenced code, so the highlighter and spell
+  check already leave it alone.
+
+### 4.12 Mermaid diagrams (M14)
+
+Mermaid is what most Markdown notes use for diagrams, GitHub's included, so a fence marked
+`mermaid` is drawn too: flow charts with subgraphs, sequence diagrams and Mermaid's other
+kinds. It follows §4.11 wherever it can; what differs:
+
+- **Bigger, so also loaded when needed.** Mermaid is 5.7 MB, vendored in
+  `third_party/mermaid/` with a licence file for each library its bundle carries. It
+  loads the first time a document has a diagram. It needs no new CSP keyword: it uses no
+  `eval`, and its inline styles were already allowed for KaTeX.
+- **Drawn asynchronously.** Mermaid lays out in the page with the page's fonts and
+  answers through a promise, so a diagram shows as code while it is drawn in the
+  background, one at a time; the page renders again once every diagram it wants is
+  ready. A diagram typed past before its turn is skipped. Drawn diagrams are cached by
+  source while they stay in the document. As with graphs, the page does not acknowledge a
+  revision while a diagram is still code, so PDF and print wait for them.
+- **Themed through stand-in colours.** Mermaid computes its own colours, so it is given
+  greys no diagram is likely to use, and they are swapped for the page's variables:
+  text and lines `--fg`, nodes `--code-bg`, borders `--muted`, subgraphs a 4% tint of
+  `--fg`, edge-label backgrounds `--bg`, translucent ones keeping their alpha. A diagram
+  therefore follows a theme change live, without a redraw, and prints in the light
+  palette. Greys are used because Mermaid derives further colours by turning the hue,
+  and a grey stays grey.
+- **Labels** are laid out and shown in iA Writer Mono S at 16 px, sized in `em` like a
+  graph. A `\n` in a label is a line break, and labels are wrapped at 400 px rather than
+  Mermaid's 200 px, which is only about 20 characters of a mono font, so a label's own
+  breaks decide its shape.
+- **The frame is measured.** Mermaid's `viewBox` can miss part of a drawing — a node
+  outside a subgraph it links into was cut in half — so each diagram is measured in the
+  page, out of sight, and its frame set to what is really drawn.
+- **Strict.** Mermaid runs at `securityLevel: "strict"`, so labels are text and `click`
+  lines do nothing; links, scripts, handlers and the `clickable` mark are stripped again
+  afterwards, as for graphs.
+- **Not covered:** charts whose colours come from Mermaid's palette, such as pie charts,
+  come out in greys, because the palette is derived from the stand-ins.
+
 ## 5. Architecture
 
 ### 5.1 Rendering pipeline (decision)
@@ -514,7 +594,7 @@ scroll sync. Keep it in mind if JS parsing ever becomes a bottleneck.
 | `Omalorem.Preview` plugin (`src/previewplugin/`) | QML plugin module (`previewplugin.pro`, `qmldir`, plugin class, qrc) | Holds everything that depends on QtWebEngine. Built by an extra make target in `omalorem.pro` into `build/Omalorem/Preview/`. `main.cpp` adds its import path and turns the preview on only if its `qmldir` exists; without it, Omalorem runs as plain Omawrite. |
 | `src/preview/index.html`, `preview.css`, `preview.js` | qrc assets in the plugin | Rendering, DOM patching, theme variables, font switching, scroll sync, link and image interception. |
 | `fonts/iAWriterQuattroS-*.woff2` | bundled fonts | Compiled into the preview plugin's qrc only and exposed to the page through `@font-face`. They are not registered with `QFontDatabase`, because the editor never uses them. Provenance is in `third_party/VERSIONS`. |
-| `third_party/` | vendored JS, CSS and fonts | `markdown-it`, `markdown-it-texmath`, `katex` (min.js, min.css, woff2 fonts only), `qwebchannel.js` (copied from Qt). Exact versions pinned in `third_party/VERSIONS`, with each licence alongside. |
+| `third_party/` | vendored JS, CSS and fonts | `markdown-it`, `markdown-it-texmath`, `katex` (min.js, min.css, woff2 fonts only), `viz` (Viz.js, Graphviz as WebAssembly) and `mermaid`, each loaded only for a document that has one of its diagrams (M14), `qwebchannel.js` (copied from Qt). Exact versions pinned in `third_party/VERSIONS`, with each licence alongside. |
 | `PreviewSandbox` and its interceptor (`src/previewplugin/previewsandbox.{h,cpp}`) | QML singleton, `QWebEngineUrlRequestInterceptor` and `QWebEngineUrlSchemeHandler`, in the plugin | `PreviewSandbox.protect()` attaches the interceptor and the `omalorem-doc:` handler to the off-the-record profile that `PreviewPane` builds from a `WebEngineProfilePrototype` with no storage name. The URL policy itself is header-only (`src/previewpolicy.h`), so the plugin needs no symbols from the executable and the WebEngine-free tests can cover it. |
 | Interceptor policy (`src/previewpolicy.h`) | header-only C++ | Allows only `qrc:` and `omalorem-doc:` URLs that map inside the document's folder (`previewDocumentPath`), and blocks everything else, `file:` included. This enforces principle 3. |
 
@@ -854,6 +934,19 @@ Backend history: visit / back / forward  ◀── Backend::open succeeds (fileU
   - `--measure` and the width of `#content` following `columnCharacters` (M10);
   - the preview's back and forward buttons: hidden until there is history, each greyed
     while its own direction is empty, and walking the same list as `Alt+Left` (M11).
+  - Graphviz (M14): not loaded before a document has a graph; `dot` and `graphviz`
+    fences drawn as SVG and other fences left as code; black turned to the theme's text
+    colour and a graph's own colours kept; links and handlers stripped; a broken graph
+    shown as an error with the rest rendered; drawn graphs kept across unrelated edits;
+    no request leaving qrc; and a PDF exported from a page that had never loaded
+    Graphviz showing the graph's labels, not its source.
+  - Mermaid (M14): not loaded before a document has a diagram; the revision
+    acknowledged only once diagrams are drawn; no scratch element left behind; no
+    stand-in colour left, the theme's colours used and followed live without a redraw;
+    `\n` as a line break and no extra wrapping; the whole drawing inside its frame; no
+    links, handlers or clickable marks; a broken diagram shown as an error; a wide one
+    scrolling with its left edge reachable; drawn diagrams kept across unrelated edits;
+    and the PDF export from a fresh page.
 - **Performance test:** the 2,000-line fixture must meet the budget in 5.4. It is run
   manually and logged, not gated in CI.
 - **Manual checklist (Omarchy):**
@@ -871,6 +964,8 @@ Backend history: visit / back / forward  ◀── Backend::open succeeds (fileU
     behave as they do for `Ctrl+O`, and the preview empties with the editor (M12).
   - that the emptied window has a caret at the first character and takes typing at once,
     by both routes: straight through, and through the unsaved-changes dialog (M12).
+  - graphs and Mermaid diagrams in light and dark themes, at text sizes 0.7 and 1.5, and
+    in a printout (M14).
   - spell check against a real system dictionary, which the test suite does not use:
     that `hunspell-en_au` is found and sensible for Australian prose, that the underline
     reads clearly in both themes, and that the message naming the package appears when
@@ -900,12 +995,19 @@ M13 followed as `omalorem-v0.7.0`, and M12's caret-and-focus fix as
 | M11 | Back and forward in the preview | Two icons at the bottom left of the preview window, on a plate in the page colour, shown only while there is history and each greyed when its direction is empty. They walk the same list as `Alt+Left` with the same caret restoring. Tests at the window |
 | M10 | The wide column *(done)* | `Ctrl+Shift+W` drops the gutter to 24 px a side and loosens the measure from 65 to 80 characters, in both windows, saved as `view/wideColumn` and off by default. Upstream's own binding is restored when it is switched off. Works in `no_preview` builds. Tests for the width in every band and mode, for the owner's own case, for the page's measure, and for the setting |
 | M12 | A new document here *(done)* | `Ctrl+Shift+N` empties the current window: the text, the file name, the modified flag, the undo history, the recovery file and the visit history, with the unsaved-changes dialog asked first through upstream's own pending-action path. The window is left focused with the caret at the first character. Works in `no_preview` builds. Tests for what is cleared, for the dialog's three answers, for the preview emptying, and for the caret and focus by both routes |
+| M14 | Diagrams: Graphviz and Mermaid *(done)* | A fence marked `dot` or `graphviz` is drawn by a vendored Viz.js, and one marked `mermaid` by a vendored Mermaid, each loaded the first time a document has one. They follow the theme and the text size, nothing in them can be clicked, a broken one shows its source and message, and PDF and print wait for them to be drawn. Tests at the page and through PDF export (§4.11, §4.12) |
 | M13 | Spell check *(done)* | Unknown words get a red wavy underline in the editor, skipping code, math and URLs; right-click offers suggestions, Add to dictionary and Ignore in this document; `Ctrl+Shift+C` toggles it, saved as `editor/spellCheck` and on by default. Hunspell with the system's own dictionaries, loaded on the first word checked; a clear status message when none is installed. Works in `no_preview` builds |
 
 ## 9. Decisions log
 
 | Date | Decision |
 |---|---|
+| 2026-12-14 | M14: Graphviz's DOT comes into scope, at the owner's request; Mermaid and other diagram languages stay out (§3). DOT is the language the request named, and one engine keeps the preview small. *(Superseded below: the owner's notes turned out to be in Mermaid.)* |
+| 2026-12-14 | M14: Mermaid comes into scope too. The owner's own notes, which prompted the request, use Mermaid flow charts and not DOT, and it is what GitHub and most Markdown tools draw. Its 5.7 MB is paid only by a document with a diagram, as Graphviz's 1.3 MB is. |
+| 2026-12-14 | M14: Mermaid is themed through stand-in colours swapped for CSS variables, rather than by giving it the theme's colours. Mermaid computes colours eagerly, so real theme colours would need a redraw on every theme change and a second drawing for print; variables need neither. |
+| 2026-12-14 | M14: a wide diagram scrolls sideways in its block, as a wide formula does, rather than shrinking to the column as GitHub's does. Shrunk to a 65-character column, a three-subgraph flow chart's labels fall to a few pixels. Print shrinks it, because paper can't scroll. |
+| 2026-12-14 | M14: Graphviz runs in the page as WebAssembly (Viz.js), not as the system's `dot` binary. The binary would add a package dependency and a process launched from the preview on document content, and would need a path through the bridge; WebAssembly keeps every asset in qrc, needs no C++ change, and costs only a CSP keyword (`'wasm-unsafe-eval'`) that allows no JavaScript `eval`. It loads on the first graph, so documents without graphs pay nothing (principle 2). |
+| 2026-12-14 | M14: graphs take the theme's text colour by turning Graphviz's default black into `currentColor`, rather than passing theme colours into Graphviz. The output then needs no re-render on a theme change, and prints dark through the print stylesheet. |
 | 2026-11-13 | M13: spell check goes in the **editor**, not the preview. Chromium only marks editable content, so a read-only page cannot show it at all; and the squiggle belongs where the word can be fixed. The editor also already computes the regions to skip — fenced code, code spans, math and link URLs — for the highlighter, and it works in `no_preview` builds. |
 | 2026-11-13 | M13: `libhunspell` is linked normally rather than put behind a plugin. Measured, it costs about 1.4 ms of start-up against WebEngine's 90 ms, which is what principle 2's lazy loading was for. The dictionary, which is the real cost, stays lazy: it is read on the first word checked and not at all when spell check is off. |
 | 2026-11-13 | M13: dictionaries come from the system, not the package. Bundling one would freeze a language choice into a binary for a user who may want `en_GB` or none, and `third_party` vendoring is for things with no system copy. A missing dictionary is reported in the status line with the package name, because a silent no-op reads as a broken feature. |

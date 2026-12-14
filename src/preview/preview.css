@@ -247,6 +247,48 @@ section.eqno > eqn {
     color: var(--accent) !important;
 }
 
+/* Graphviz (spec 4.11) and Mermaid (spec 4.12). preview.js turns
+   Graphviz's black into currentColor and Mermaid's colours into the theme's
+   variables, so both follow the theme. A diagram wider than the column
+   scrolls inside its block, like a wide formula. */
+.graphviz, .mermaid {
+    margin: 0 0 1em;
+    overflow-x: auto;
+}
+
+/* Centred by auto margins, not text-align: when the diagram is wider than
+   the column, the margins go to zero and it overflows to the right only,
+   so every part of it can be scrolled to. */
+.graphviz svg, .mermaid svg {
+    display: block;
+    margin: 0 auto;
+}
+
+.graphviz text {
+    font-family: "iA Writer Mono S", monospace;
+}
+
+.graphviz text:not([fill]) {
+    fill: currentColor;
+}
+
+/* A graph or diagram that can't be drawn shows its source in the accent
+   colour, as a bad formula does, with the message under it. */
+.diagram-error {
+    margin: 0 0 1em;
+}
+
+.diagram-error pre {
+    color: var(--accent);
+    margin-bottom: 0.3em;
+}
+
+.diagram-error figcaption {
+    color: var(--muted);
+    font-size: 0.8em;
+    white-space: pre-wrap;
+}
+
 /* Print and PDF export (spec 5.5): the light palette whatever the theme,
    page margins instead of the centred column, and no block split across
    pages where that can be helped. The theme colours and text size are set
@@ -294,7 +336,7 @@ section.eqno > eqn {
         break-after: avoid;
     }
 
-    pre, table, blockquote, img, li, .katex-display, section.eqno {
+    pre, table, blockquote, img, li, .katex-display, section.eqno, .graphviz, .mermaid {
         break-inside: avoid;
     }
 
@@ -313,5 +355,15 @@ section.eqno > eqn {
     .katex-display {
         overflow: visible;
         zoom: var(--print-zoom, 1);
+    }
+
+    /* Paper can't scroll either: a wide graph shrinks to the column. */
+    .graphviz, .mermaid {
+        overflow: visible;
+    }
+
+    .graphviz svg, .mermaid svg {
+        max-width: 100%;
+        height: auto;
     }
 }
